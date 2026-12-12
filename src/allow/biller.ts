@@ -389,20 +389,31 @@ class One {
     this.save();
   }
 
-  /** A re-open sent last time whose answer never came: counted when the home's newest lease is a new, paid one. */
+  /** A re-open sent last time whose answer never came: counted when the home's newest lease is a new, paid one on the offer that was re-opened. A newest lease on another offer is someone else's (the grant fund rents the same home on its own offer), so it is dropped unpaid and never adopted. */
   private async settleOpen(endPending: boolean): Promise<void> {
     const f = this.e.openInFlight;
     if (!f) return;
     let h: Home;
     let lease: Record<string, any> | undefined;
+    let offer: Record<string, any> | undefined;
     try {
       h = await this.home();
-      if (h.leaseId !== null && h.leaseId !== f.prevLeaseId) ({ lease } = await this.readLease(h.leaseId));
+      if (h.leaseId !== null && h.leaseId !== f.prevLeaseId) {
+        const read = await this.readLease(h.leaseId);
+        lease = read.lease;
+        offer = isObj(read.body.offer) ? read.body.offer : undefined;
+      }
     } catch (e) {
       if (this.unreadable('open', f.micro, f.at, endPending, e)) await this.post({ creditMicro: this.e.creditMicro });
       return;
     }
     if (lease && lease.paidIntervals >= 1) {
+      if (offer?.offerId !== f.offerId) {
+        delete this.e.openInFlight;
+        this.save();
+        this.problem('open', `allowance ${short(this.id)}: the home's newest lease is on offer ${typeof offer?.offerId === 'string' ? offer.offerId : 'unknown'}, not the re-opened ${f.offerId}; the re-open is dropped unpaid`);
+        return;
+      }
       this.spend(BigInt(f.micro));
       this.hours += 1;
       delete this.e.lapsedSince;
